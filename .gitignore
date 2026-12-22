@@ -1,0 +1,32 @@
+# Dependencies
+node_modules/
+npm-debug.log*
+yarn-error.log*
+
+# Environment variables, API Keys & Credentials (NEVER commit secrets!)
+.env
+.env.*
+*.env
+secrets.h
+credentials.h
+wifi_credentials.h
+api_keys.txt
+api_keys.json
+*secret*
+*credential*
+*.pem
+*.key
+
+# Build & IDE artifacts
+.pio/
+.vscode/
+*.bin
+*.elf
+*.hex
+__pycache__/
+*.pyc
+
+# OS & Logs
+.DS_Store
+Thumbs.db
+*.log

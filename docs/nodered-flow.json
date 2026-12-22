@@ -1,0 +1,431 @@
+[
+  {
+    "id": "tab_smartbin",
+    "type": "tab",
+    "label": "Smart Waste Management",
+    "disabled": false,
+    "info": "Steps 5 & 7: Node-RED flow for Smart Waste Management (MQTT -> JSON -> Gauge / Chart / Manual Ack / Email Alert > 80%)."
+  },
+  {
+    "id": "mqtt_broker_hivemq",
+    "type": "mqtt-broker",
+    "name": "HiveMQ Public Broker",
+    "broker": "broker.hivemq.com",
+    "port": "1883",
+    "clientid": "SmartBin_NodeRED_Dashboard",
+    "autoConnect": true,
+    "usetls": false,
+    "protocolVersion": "4",
+    "keepalive": "60",
+    "cleansession": true
+  },
+  {
+    "id": "ui_tab_waste",
+    "type": "ui_tab",
+    "name": "Smart Waste Dashboard",
+    "icon": "delete",
+    "order": 1,
+    "disabled": false,
+    "hidden": false
+  },
+  {
+    "id": "ui_group_bin1",
+    "type": "ui_group",
+    "name": "Bin 1 (Node 1 - Live)",
+    "tab": "ui_tab_waste",
+    "order": 1,
+    "disp": true,
+    "width": "6",
+    "collapse": false
+  },
+  {
+    "id": "ui_group_alerts",
+    "type": "ui_group",
+    "name": "Alerts & Controls",
+    "tab": "ui_tab_waste",
+    "order": 2,
+    "disp": true,
+    "width": "6",
+    "collapse": false
+  },
+  {
+    "id": "mqtt_in_data",
+    "type": "mqtt in",
+    "z": "tab_smartbin",
+    "name": "MQTT In: Bin 1 Data",
+    "topic": "smartbin/node1/data",
+    "qos": "0",
+    "datatype": "auto",
+    "broker": "mqtt_broker_hivemq",
+    "nl": false,
+    "rap": true,
+    "rh": 0,
+    "x": 140,
+    "y": 140,
+    "wires": [
+      [
+        "json_parse_data"
+      ]
+    ]
+  },
+  {
+    "id": "json_parse_data",
+    "type": "json",
+    "z": "tab_smartbin",
+    "name": "Parse JSON Telemetry",
+    "property": "payload",
+    "action": "obj",
+    "pretty": false,
+    "x": 360,
+    "y": 140,
+    "wires": [
+      [
+        "fn_extract_metrics",
+        "fn_check_threshold",
+        "fn_email_alert"
+      ]
+    ]
+  },
+  {
+    "id": "fn_extract_metrics",
+    "type": "function",
+    "z": "tab_smartbin",
+    "name": "Extract Fill Level (V1)",
+    "func": "const level = Number(msg.payload.level || 0);\nconst temp = Number(msg.payload.temp || 0);\nconst hum = Number(msg.payload.hum || 0);\nconst gas = Number(msg.payload.gas || 0);\n\nconst msgLevel = { payload: level, topic: 'Bin 1 Fill %' };\nconst msgEnv   = { payload: `Temp: ${temp.toFixed(1)} °C | Hum: ${hum.toFixed(1)}% | Gas: ${gas}` };\n\nreturn [msgLevel, msgEnv];",
+    "outputs": 2,
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "x": 620,
+    "y": 100,
+    "wires": [
+      [
+        "ui_gauge_level",
+        "ui_chart_level"
+      ],
+      [
+        "ui_text_env"
+      ]
+    ]
+  },
+  {
+    "id": "ui_gauge_level",
+    "type": "ui_gauge",
+    "z": "tab_smartbin",
+    "name": "Bin 1 Fill Level Gauge",
+    "group": "ui_group_bin1",
+    "order": 1,
+    "width": 6,
+    "height": 4,
+    "gtype": "gage",
+    "title": "Bin 1 Fill Level (V1)",
+    "label": "%",
+    "format": "{{value | number:1}}",
+    "min": 0,
+    "max": 100,
+    "colors": [
+      "#10b981",
+      "#f59e0b",
+      "#ef4444"
+    ],
+    "seg1": "50",
+    "seg2": "80",
+    "x": 900,
+    "y": 60,
+    "wires": []
+  },
+  {
+    "id": "ui_chart_level",
+    "type": "ui_chart",
+    "z": "tab_smartbin",
+    "name": "Fill Level Trend Over Time",
+    "group": "ui_group_bin1",
+    "order": 2,
+    "width": 6,
+    "height": 4,
+    "label": "Fill Level Trend (%)",
+    "chartType": "line",
+    "legend": "false",
+    "xformat": "HH:mm:ss",
+    "interpolate": "linear",
+    "nodata": "Waiting for ESP32 MQTT data...",
+    "dot": false,
+    "ymin": "0",
+    "ymax": "100",
+    "removeOlder": "1",
+    "removeOlderPoints": "50",
+    "removeOlderUnit": "3600",
+    "cutout": 0,
+    "useOneColor": false,
+    "colors": [
+      "#0284c7"
+    ],
+    "x": 910,
+    "y": 110,
+    "wires": [
+      [],
+      []
+    ]
+  },
+  {
+    "id": "ui_text_env",
+    "type": "ui_text",
+    "z": "tab_smartbin",
+    "group": "ui_group_bin1",
+    "order": 3,
+    "width": 6,
+    "height": 1,
+    "name": "Env Readings (V2/V3/Gas)",
+    "label": "Environment",
+    "format": "{{msg.payload}}",
+    "layout": "row-spread",
+    "x": 910,
+    "y": 160,
+    "wires": []
+  },
+  {
+    "id": "fn_check_threshold",
+    "type": "function",
+    "z": "tab_smartbin",
+    "name": "Hysteresis Check (>80% / <70%)",
+    "func": "const level = Number(msg.payload.level || 0);\nconst acked = flow.get('alertAcked') || false;\nlet fullLatch = flow.get('fullLatch') || false;\n\nif (!fullLatch && level > 80) {\n    fullLatch = true;\n    flow.set('fullLatch', true);\n} else if (fullLatch && level < 70) {\n    fullLatch = false;\n    flow.set('fullLatch', false);\n    flow.set('alertAcked', false);\n}\n\nif (fullLatch && !acked) {\n    return { payload: '🔴 Bin Full! - Staff Notified' };\n}\nif (fullLatch && acked) {\n    return { payload: '🟡 Full Alert Acknowledged by Staff' };\n}\nreturn { payload: level >= 50 ? '🟡 Half-Full (50-80%)' : '🟢 Empty (< 50%)' };",
+    "outputs": 1,
+    "noerr": 0,
+    "x": 640,
+    "y": 230,
+    "wires": [
+      [
+        "ui_text_alert_banner"
+      ]
+    ]
+  },
+  {
+    "id": "fn_email_alert",
+    "type": "function",
+    "z": "tab_smartbin",
+    "name": "Email Alert Rule (level > 80%)",
+    "func": "if (msg.payload.level > 80) return { topic: 'Smart Waste Alert: Bin 1 Full', payload: '⚠️ Bin 1 is almost full! Please schedule pickup.' }; else return null;",
+    "outputs": 1,
+    "noerr": 0,
+    "x": 640,
+    "y": 300,
+    "wires": [
+      [
+        "delay_cooldown",
+        "debug_alert_email_sms"
+      ]
+    ]
+  },
+  {
+    "id": "delay_cooldown",
+    "type": "delay",
+    "z": "tab_smartbin",
+    "name": "Rate Limit (1 msg / 30 min)",
+    "pauseType": "rate",
+    "timeout": "5",
+    "timeoutUnits": "seconds",
+    "rate": "1",
+    "nbRateUnits": "30",
+    "rateUnits": "minute",
+    "randomFirst": "1",
+    "randomLast": "5",
+    "randomUnits": "seconds",
+    "drop": true,
+    "allowrate": false,
+    "outputs": 1,
+    "x": 910,
+    "y": 300,
+    "wires": [
+      [
+        "email_staff_notify"
+      ]
+    ]
+  },
+  {
+    "id": "email_staff_notify",
+    "type": "e-mail",
+    "z": "tab_smartbin",
+    "server": "smtp.gmail.com",
+    "port": "465",
+    "authtype": "BASIC",
+    "saslformat": true,
+    "token": "oauth2Response.access_token",
+    "secure": true,
+    "tls": true,
+    "name": "staff-alerts@citywaste.local",
+    "dname": "Send Email to Sanitation Staff",
+    "x": 1180,
+    "y": 300,
+    "wires": []
+  },
+  {
+    "id": "debug_alert_email_sms",
+    "type": "debug",
+    "z": "tab_smartbin",
+    "name": "Alert Debug Log",
+    "active": true,
+    "tosidebar": true,
+    "console": false,
+    "tostatus": true,
+    "complete": "payload",
+    "targetType": "msg",
+    "x": 900,
+    "y": 360,
+    "wires": []
+  },
+  {
+    "id": "ui_text_alert_banner",
+    "type": "ui_text",
+    "z": "tab_smartbin",
+    "group": "ui_group_alerts",
+    "order": 1,
+    "width": 6,
+    "height": 1,
+    "name": "Alert Status Banner",
+    "label": "Bin 1 Status",
+    "format": "{{msg.payload}}",
+    "layout": "row-spread",
+    "x": 900,
+    "y": 230,
+    "wires": []
+  },
+  {
+    "id": "ui_switch_ack",
+    "type": "ui_switch",
+    "z": "tab_smartbin",
+    "name": "Manual Alert Acknowledgment",
+    "label": "Acknowledge Full Alert",
+    "tooltip": "Toggle ON to acknowledge Bin Full alert",
+    "group": "ui_group_alerts",
+    "order": 2,
+    "width": 6,
+    "height": 1,
+    "passthru": true,
+    "decouple": "false",
+    "topic": "ack",
+    "onvalue": "true",
+    "onvalueType": "bool",
+    "offvalue": "false",
+    "offvalueType": "bool",
+    "x": 380,
+    "y": 400,
+    "wires": [
+      [
+        "fn_store_ack"
+      ]
+    ]
+  },
+  {
+    "id": "fn_store_ack",
+    "type": "function",
+    "z": "tab_smartbin",
+    "name": "Store Acknowledgment State",
+    "func": "flow.set('alertAcked', Boolean(msg.payload));\nmsg.payload = msg.payload ? '🟡 Alert Acknowledged by Staff' : 'Monitoring Active';\nreturn msg;",
+    "outputs": 1,
+    "noerr": 0,
+    "x": 640,
+    "y": 400,
+    "wires": [
+      [
+        "ui_text_alert_banner"
+      ]
+    ]
+  },
+  {
+    "id": "mqtt_in_alert",
+    "type": "mqtt in",
+    "z": "tab_smartbin",
+    "name": "MQTT In: Bin 1 Alert",
+    "topic": "smartbin/node1/alert",
+    "qos": "0",
+    "datatype": "utf8",
+    "broker": "mqtt_broker_hivemq",
+    "nl": false,
+    "rap": true,
+    "rh": 0,
+    "x": 140,
+    "y": 300,
+    "wires": [
+      [
+        "debug_alert_email_sms"
+      ]
+    ]
+  },
+  {
+    "id": "mqtt_in_all_bins",
+    "type": "mqtt in",
+    "z": "tab_smartbin",
+    "name": "MQTT In: All City Bins (smartbin/+/data)",
+    "topic": "smartbin/+/data",
+    "qos": "0",
+    "datatype": "auto",
+    "broker": "mqtt_broker_hivemq",
+    "nl": false,
+    "rap": true,
+    "rh": 0,
+    "x": 190,
+    "y": 490,
+    "wires": [
+      [
+        "json_parse_all_bins"
+      ]
+    ]
+  },
+  {
+    "id": "json_parse_all_bins",
+    "type": "json",
+    "z": "tab_smartbin",
+    "name": "Parse Multi-Bin JSON",
+    "property": "payload",
+    "action": "obj",
+    "pretty": false,
+    "x": 450,
+    "y": 490,
+    "wires": [
+      [
+        "fn_worldmap_marker"
+      ]
+    ]
+  },
+  {
+    "id": "fn_worldmap_marker",
+    "type": "function",
+    "z": "tab_smartbin",
+    "name": "Format Worldmap Marker (Green/Yellow/Red)",
+    "func": "const parts = (msg.topic || '').split('/');\nconst binId = msg.payload.id || parts[1] || 'node1';\nconst level = Number(msg.payload.level || 0);\n\nlet iconColor = 'green';\nlet status = 'EMPTY';\nif (level > 80) {\n    iconColor = 'red';\n    status = 'FULL';\n} else if (level >= 50) {\n    iconColor = 'orange';\n    status = 'HALF-FULL';\n}\n\nmsg.payload = {\n    name: 'SmartBin ' + binId,\n    lat: Number(msg.payload.lat || 12.9716),\n    lon: Number(msg.payload.lon || 77.5946),\n    icon: 'trash',\n    iconColor: iconColor,\n    layer: 'Smart Waste Bins',\n    popup: `<b>${binId}</b><br/>Fill: ${level.toFixed(1)}% (${status})<br/>Temp: ${msg.payload.temp || 0}°C`\n};\nreturn msg;",
+    "outputs": 1,
+    "noerr": 0,
+    "x": 750,
+    "y": 490,
+    "wires": [
+      [
+        "worldmap_city"
+      ]
+    ]
+  },
+  {
+    "id": "worldmap_city",
+    "type": "worldmap",
+    "z": "tab_smartbin",
+    "name": "City / Campus Bin Map",
+    "lat": "12.9716",
+    "lon": "77.5946",
+    "zoom": "14",
+    "layer": "OSMG",
+    "cluster": "",
+    "maxage": "",
+    "usermenu": "show",
+    "layers": "show",
+    "panit": "false",
+    "panlock": "false",
+    "zoomlock": "false",
+    "hiderightclick": "false",
+    "coords": "none",
+    "showgrid": "false",
+    "allowFileDrop": "false",
+    "path": "/worldmap",
+    "x": 1060,
+    "y": 490,
+    "wires": []
+  }
+]

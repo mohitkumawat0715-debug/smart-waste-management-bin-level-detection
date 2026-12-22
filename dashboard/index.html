@@ -1,0 +1,1383 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Smart Waste Management — Live IoT Dashboard</title>
+
+  <!-- MQTT.js (WebSocket), Chart.js & Leaflet.js (City Map) via CDN -->
+  <script src="https://unpkg.com/mqtt/dist/mqtt.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+
+  <style>
+    :root {
+      --bg: #f1f5f9;
+      --surface: #ffffff;
+      --surface-alt: #f8fafc;
+      --border: #e2e8f0;
+      --text: #0f172a;
+      --muted: #64748b;
+      --green: #10b981;
+      --green-bg: #ecfdf5;
+      --yellow: #f59e0b;
+      --yellow-bg: #fffbeb;
+      --red: #ef4444;
+      --red-bg: #fef2f2;
+      --blue: #0284c7;
+      --blue-bg: #f0f9ff;
+      --purple: #7c3aed;
+      --shadow: 0 4px 16px rgba(15, 23, 42, 0.06);
+      --radius: 16px;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      min-height: 100vh;
+      line-height: 1.5;
+    }
+
+    /* Top Navbar */
+    header {
+      background: #0f172a;
+      color: #ffffff;
+      padding: 16px 28px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 14px;
+      border-bottom: 3px solid var(--blue);
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+
+    .brand-icon {
+      width: 42px;
+      height: 42px;
+      border-radius: 12px;
+      background: linear-gradient(135deg, #0ea5e9, #10b981);
+      display: grid;
+      place-items: center;
+      font-size: 22px;
+    }
+
+    .brand h1 {
+      font-size: 1.2rem;
+      font-weight: 700;
+      letter-spacing: -0.01em;
+    }
+
+    .brand p {
+      font-size: 0.8rem;
+      color: #94a3b8;
+    }
+
+    .header-controls {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 10px;
+    }
+
+    .conn-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 6px 14px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.08);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      font-size: 0.82rem;
+      font-weight: 600;
+    }
+
+    .dot {
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      background: var(--yellow);
+    }
+    .dot.connected { background: var(--green); box-shadow: 0 0 8px var(--green); }
+    .dot.error     { background: var(--red);   box-shadow: 0 0 8px var(--red); }
+
+    .sim-btn {
+      padding: 6px 12px;
+      border-radius: 8px;
+      border: 1px solid rgba(255, 255, 255, 0.22);
+      background: rgba(255, 255, 255, 0.08);
+      color: #e2e8f0;
+      font-size: 0.78rem;
+      font-weight: 600;
+      cursor: pointer;
+      transition: background 0.15s;
+    }
+    .sim-btn:hover { background: rgba(255, 255, 255, 0.18); }
+    .sim-btn.danger { border-color: rgba(239, 68, 68, 0.6); color: #fecaca; }
+
+    /* Main Layout */
+    main {
+      max-width: 1400px;
+      margin: 0 auto;
+      padding: 22px 24px 40px;
+      display: flex;
+      flex-direction: column;
+      gap: 20px;
+    }
+
+    /* Red Alert Banner */
+    #alertBanner {
+      display: none;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 14px;
+      padding: 16px 22px;
+      border-radius: var(--radius);
+      background: linear-gradient(90deg, #dc2626, #ef4444);
+      color: #ffffff;
+      box-shadow: 0 8px 24px rgba(220, 38, 38, 0.28);
+      animation: pulseBorder 1.8s infinite;
+    }
+    #alertBanner.visible { display: flex; }
+
+    @keyframes pulseBorder {
+      0%, 100% { box-shadow: 0 8px 24px rgba(220, 38, 38, 0.28); }
+      50%      { box-shadow: 0 8px 30px rgba(220, 38, 38, 0.55); }
+    }
+
+    .alert-left {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+    }
+
+    .led-alert {
+      width: 16px;
+      height: 16px;
+      border-radius: 50%;
+      background: #ffffff;
+      box-shadow: 0 0 12px #ffffff;
+      animation: blink 0.9s infinite;
+    }
+    @keyframes blink {
+      0%, 100% { opacity: 1; }
+      50%      { opacity: 0.25; }
+    }
+
+    .alert-title {
+      font-size: 1.05rem;
+      font-weight: 800;
+    }
+    .alert-sub {
+      font-size: 0.85rem;
+      color: #fee2e2;
+    }
+
+    .ack-btn {
+      padding: 9px 18px;
+      border-radius: 10px;
+      border: none;
+      background: #ffffff;
+      color: #b91c1c;
+      font-weight: 700;
+      font-size: 0.86rem;
+      cursor: pointer;
+      transition: transform 0.12s, background 0.15s;
+    }
+    .ack-btn:hover { background: #fef2f2; transform: translateY(-1px); }
+
+    /* Summary KPI Strip */
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+      gap: 14px;
+    }
+
+    .kpi-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 14px 18px;
+      box-shadow: var(--shadow);
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    .kpi-label {
+      font-size: 0.76rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: var(--muted);
+    }
+
+    .kpi-value {
+      font-size: 1.45rem;
+      font-weight: 800;
+      color: var(--text);
+    }
+
+    .kpi-sub {
+      font-size: 0.78rem;
+      color: var(--muted);
+    }
+
+    /* 3 Bin Cards Grid */
+    .bins-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(340px, 1fr));
+      gap: 18px;
+    }
+
+    .bin-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 20px;
+      box-shadow: var(--shadow);
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+      transition: border-color 0.2s;
+    }
+
+    .bin-card.state-full { border-color: var(--red); border-width: 2px; }
+    .bin-card.state-half { border-color: var(--yellow); }
+    .bin-card.state-empty { border-color: var(--green); }
+
+    .bin-header {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 10px;
+    }
+
+    .bin-title {
+      font-size: 1.08rem;
+      font-weight: 800;
+    }
+
+    .bin-meta {
+      font-size: 0.78rem;
+      color: var(--muted);
+      margin-top: 2px;
+    }
+
+    .source-tag {
+      display: inline-block;
+      font-size: 0.68rem;
+      font-weight: 700;
+      padding: 2px 8px;
+      border-radius: 999px;
+      margin-left: 6px;
+      vertical-align: middle;
+    }
+    .source-tag.live { background: #dbeafe; color: #1d4ed8; }
+    .source-tag.sim  { background: #f1f5f9; color: #475569; }
+
+    .status-badge {
+      padding: 5px 12px;
+      border-radius: 999px;
+      font-size: 0.76rem;
+      font-weight: 800;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      white-space: nowrap;
+    }
+    .status-badge.empty { background: var(--green-bg); color: #047857; border: 1px solid #a7f3d0; }
+    .status-badge.half  { background: var(--yellow-bg); color: #b45309; border: 1px solid #fde68a; }
+    .status-badge.full  { background: var(--red-bg); color: #b91c1c; border: 1px solid #fecaca; }
+
+    .led-mini {
+      width: 9px;
+      height: 9px;
+      border-radius: 50%;
+      display: inline-block;
+    }
+    .led-mini.empty { background: var(--green); }
+    .led-mini.half  { background: var(--yellow); }
+    .led-mini.full  { background: var(--red); box-shadow: 0 0 8px var(--red); animation: blink 0.9s infinite; }
+
+    /* Radial SVG Gauge (Blynk-style V1 Widget) */
+    .gauge-wrap {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .gauge-svg {
+      width: 190px;
+      height: 112px;
+      overflow: visible;
+    }
+
+    .gauge-bg {
+      fill: none;
+      stroke: #e2e8f0;
+      stroke-width: 16;
+      stroke-linecap: round;
+    }
+
+    .gauge-fill {
+      fill: none;
+      stroke: var(--green);
+      stroke-width: 16;
+      stroke-linecap: round;
+      transition: stroke-dashoffset 0.5s ease, stroke 0.3s ease;
+    }
+
+    .gauge-value {
+      font-size: 28px;
+      font-weight: 800;
+      fill: var(--text);
+    }
+
+    .gauge-label {
+      font-size: 11px;
+      font-weight: 700;
+      fill: var(--muted);
+    }
+
+    /* Progress Bar */
+    .progress-track {
+      width: 100%;
+      height: 10px;
+      background: #e2e8f0;
+      border-radius: 999px;
+      overflow: hidden;
+    }
+    .progress-bar {
+      height: 100%;
+      width: 0%;
+      border-radius: 999px;
+      background: var(--green);
+      transition: width 0.5s ease, background 0.3s ease;
+    }
+
+    /* Sensor Metric Tiles (Blynk V2, V3, Gas, Distance) */
+    .metrics-grid {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 10px;
+    }
+
+    .metric-tile {
+      background: var(--surface-alt);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 10px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+
+    .metric-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 0.72rem;
+      font-weight: 700;
+      color: var(--muted);
+    }
+
+    .vpin {
+      background: #e0f2fe;
+      color: #0369a1;
+      padding: 1px 6px;
+      border-radius: 6px;
+      font-size: 0.66rem;
+      font-weight: 800;
+    }
+
+    .metric-val {
+      font-size: 1.05rem;
+      font-weight: 800;
+      color: var(--text);
+    }
+
+    /* Bottom Grid: Live Chart + Alert Log */
+    .bottom-grid {
+      display: grid;
+      grid-template-columns: 2fr 1fr;
+      gap: 18px;
+    }
+
+    @media (max-width: 960px) {
+      .bottom-grid { grid-template-columns: 1fr; }
+    }
+
+    .panel {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 20px;
+      box-shadow: var(--shadow);
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+
+    .panel-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+
+    .panel-title {
+      font-size: 1rem;
+      font-weight: 800;
+    }
+
+    .panel-sub {
+      font-size: 0.78rem;
+      color: var(--muted);
+    }
+
+    .chart-box {
+      position: relative;
+      height: 270px;
+      width: 100%;
+    }
+
+    .log-list {
+      list-style: none;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      max-height: 270px;
+      overflow-y: auto;
+    }
+
+    .log-item {
+      padding: 10px 12px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: var(--surface-alt);
+      font-size: 0.8rem;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+    .log-item.alert { background: var(--red-bg); border-color: #fecaca; color: #991b1b; }
+    .log-item.ack   { background: var(--green-bg); border-color: #a7f3d0; color: #065f46; }
+    .log-time { font-size: 0.7rem; color: var(--muted); font-weight: 600; }
+
+    /* Step 6: Analytics — Time-to-Full Prediction Panel */
+    .analytics-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+      gap: 14px;
+    }
+
+    .analytics-tile {
+      background: linear-gradient(135deg, #f8fafc, #f0f9ff);
+      border: 1px solid #bae6fd;
+      border-radius: 14px;
+      padding: 16px 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    .analytics-tile.highlight {
+      background: linear-gradient(135deg, #0f172a, #1e293b);
+      border-color: #0284c7;
+      color: #ffffff;
+    }
+
+    .analytics-tile.highlight .kpi-label { color: #7dd3fc; }
+    .analytics-tile.highlight .kpi-value { color: #ffffff; font-size: 1.55rem; }
+    .analytics-tile.highlight .kpi-sub   { color: #cbd5e1; }
+
+    .formula-bar {
+      background: var(--surface-alt);
+      border: 1px dashed #cbd5e1;
+      border-radius: 10px;
+      padding: 10px 14px;
+      font-size: 0.8rem;
+      color: var(--muted);
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    footer {
+      text-align: center;
+      font-size: 0.78rem;
+      color: var(--muted);
+      padding-top: 6px;
+    }
+  </style>
+</head>
+<body>
+
+  <!-- Top Header -->
+  <header>
+    <div class="brand">
+      <div class="brand-icon">♻️</div>
+      <div>
+        <h1>Smart Waste Management &amp; Bin Level Dashboard</h1>
+        <p>HiveMQ MQTT WebSocket • Real-Time Municipal Monitoring • Blynk-Style Virtual Pins (V1–V3)</p>
+      </div>
+    </div>
+
+    <div class="header-controls">
+      <div class="conn-pill" title="HiveMQ Public MQTT Broker">
+        <span id="connDot" class="dot"></span>
+        <span id="connText">Connecting to broker.hivemq.com...</span>
+      </div>
+      <button class="sim-btn" onclick="simulateBin1(20, 24.0)">Test Empty</button>
+      <button class="sim-btn" onclick="simulateBin1(55, 13.5)">Test Half</button>
+      <button class="sim-btn danger" onclick="simulateBin1(88, 3.6)">Test Full (&gt;80%)</button>
+    </div>
+  </header>
+
+  <main>
+    <!-- Active Alert Panel Banner -->
+    <section id="alertBanner" role="alert">
+      <div class="alert-left">
+        <span class="led-alert"></span>
+        <div>
+          <div class="alert-title" id="alertBannerTitle">Bin Full! - Staff Notified</div>
+          <div class="alert-sub" id="alertBannerSub">Bin 1 exceeded 80% capacity. Collection dispatch alert sent.</div>
+        </div>
+      </div>
+      <button class="ack-btn" onclick="acknowledgeAlert()">✓ Acknowledge Alert</button>
+    </section>
+
+    <!-- Fleet Summary KPIs -->
+    <section class="kpi-grid">
+      <div class="kpi-card">
+        <span class="kpi-label">Monitored Bins</span>
+        <span class="kpi-value">3 Active</span>
+        <span class="kpi-sub">1 Live MQTT (Bin 1) • 2 Demo</span>
+      </div>
+      <div class="kpi-card">
+        <span class="kpi-label">MQTT Data Topic</span>
+        <span class="kpi-value" style="font-size:1.02rem; color:#0284c7;">smartbin/node1/data</span>
+        <span class="kpi-sub">Alert: smartbin/node1/alert</span>
+      </div>
+      <div class="kpi-card">
+        <span class="kpi-label">Bins Requiring Pickup</span>
+        <span class="kpi-value" id="kpiFullCount">0 / 3</span>
+        <span class="kpi-sub">Threshold: Fill Level &gt; 80%</span>
+      </div>
+      <div class="kpi-card">
+        <span class="kpi-label">Power Mode (Step 8)</span>
+        <span class="kpi-value" id="kpiPowerMode" style="font-size:1.05rem; color:#047857;">Demo Mode (Live)</span>
+        <span class="kpi-sub">
+          <button onclick="togglePowerModeDisplay()" style="margin-top:4px; padding:3px 9px; font-size:0.72rem; font-weight:700; border-radius:6px; border:1px solid #cbd5e1; background:#f8fafc; cursor:pointer;">Switch to Deep Sleep (15m)</button>
+        </span>
+      </div>
+      <div class="kpi-card">
+        <span class="kpi-label">Last Bin 1 Update</span>
+        <span class="kpi-value" id="kpiLastUpdate" style="font-size:1.15rem;">Waiting...</span>
+        <span class="kpi-sub">Updates every 5s from ESP32</span>
+      </div>
+    </section>
+
+    <!-- 3 Bin Cards -->
+    <section class="bins-grid" id="binsGrid"></section>
+
+    <!-- Step 6: Cloud Analytics — Time to Full Prediction -->
+    <section class="panel" id="analyticsSection">
+      <div class="panel-header">
+        <div>
+          <div class="panel-title">Predictive Analytics — Fill Rate &amp; Time to Full (Bin 1)</div>
+          <div class="panel-sub">Estimates remaining capacity window to optimize municipal pickup routes • Synced with ThingSpeak Fields 1–4</div>
+        </div>
+        <div style="display:flex; gap:8px; align-items:center;">
+          <button class="sim-btn" style="background:#0284c7; color:#fff; border-color:#0284c7;" onclick="simulateFillGrowth()">+ Simulate Fill Growth</button>
+          <span class="vpin">Analytics • ThingSpeak</span>
+        </div>
+      </div>
+
+      <div class="analytics-grid">
+        <div class="analytics-tile highlight">
+          <span class="kpi-label">Estimated Time to Full</span>
+          <span class="kpi-value" id="estTimeToFull">~ 3.5 hours</span>
+          <span class="kpi-sub" id="estFullSub">Based on current Bin 1 fill rate</span>
+        </div>
+        <div class="analytics-tile">
+          <span class="kpi-label">Fill Rate per Hour</span>
+          <span class="kpi-value" id="fillRateHr" style="color:#0284c7;">+12.0 %/hr</span>
+          <span class="kpi-sub">Formula: (Current − Previous) / Δt</span>
+        </div>
+        <div class="analytics-tile">
+          <span class="kpi-label">Remaining Capacity</span>
+          <span class="kpi-value" id="remainingCap">73.3%</span>
+          <span class="kpi-sub">100% − Current Fill Level</span>
+        </div>
+        <div class="analytics-tile">
+          <span class="kpi-label">Pickup Recommendation</span>
+          <span class="kpi-value" id="pickupRec" style="font-size:1.15rem; color:#047857;">Schedule Routine</span>
+          <span class="kpi-sub" id="pickupSub">Monitor fill trend via ThingSpeak</span>
+        </div>
+      </div>
+
+      <div class="formula-bar">
+        <span><strong>Fill Rate:</strong> <code>(Current Level − Previous Level) / Time Difference (hrs)</code></span>
+        <span><strong>Time to Full:</strong> <code>(100 − Current Level) / Fill Rate</code></span>
+        <span><strong>ThingSpeak:</strong> <code>Field1=Level, Field2=Temp, Field3=Hum, Field4=Gas</code></span>
+      </div>
+    </section>
+
+    <!-- Step 9: City-Level / Campus Map & Route Export -->
+    <section class="panel" id="cityMapSection">
+      <div class="panel-header">
+        <div>
+          <div class="panel-title">City / Campus Multi-Bin Geolocation Map &amp; Route Optimization</div>
+          <div class="panel-sub">Subscribed to wildcard <code>smartbin/+/data</code> • Markers: 🟢 &lt;50% | 🟡 50–80% | 🔴 &gt;80%</div>
+        </div>
+        <div style="display:flex; flex-wrap:wrap; gap:8px; align-items:center;">
+          <button class="sim-btn" style="background:#0f172a; color:#fff; border-color:#0f172a;" onclick="openGoogleMapsRoute()">🗺️ Open Optimized Route (Google Maps)</button>
+          <button class="sim-btn" style="background:#047857; color:#fff; border-color:#047857;" onclick="exportGeoJSON()">📥 Export GeoJSON (GIS)</button>
+        </div>
+      </div>
+      <div id="cityMap" style="height:330px; width:100%; border-radius:12px; border:1px solid #cbd5e1; z-index:1;"></div>
+      <div class="formula-bar">
+        <span id="routeSummary"><strong>Optimized Pickup Route:</strong> Calculating priority stops...</span>
+        <span><strong>Topic Pattern:</strong> <code>smartbin/{id}/data</code></span>
+      </div>
+    </section>
+
+    <!-- Bottom Row: Live Trend Chart + Alert Log -->
+    <section class="bottom-grid">
+      <div class="panel">
+        <div class="panel-header">
+          <div>
+            <div class="panel-title">Bin 1 Fill-Level Trend Over Time (Live)</div>
+            <div class="panel-sub">Subscribed to <code>smartbin/node1/data</code> • Red dashed line = 80% Full Alert Threshold</div>
+          </div>
+          <span class="vpin">Chart Widget • V1</span>
+        </div>
+        <div class="chart-box">
+          <canvas id="bin1Chart"></canvas>
+        </div>
+      </div>
+
+      <div class="panel">
+        <div class="panel-header">
+          <div>
+            <div class="panel-title">Alert Settings &amp; History Log</div>
+            <div class="panel-sub">Hysteresis: <strong>&gt;80% ON / &lt;70% OFF</strong> • Cooldown: <strong>30 min</strong></div>
+          </div>
+          <button class="sim-btn danger" style="background:#dc2626; color:#fff; border-color:#dc2626;" onclick="triggerTestAlert()">🔔 Test Alert</button>
+        </div>
+
+        <div style="display:flex; flex-wrap:wrap; gap:8px; padding:10px 12px; border-radius:10px; background:#f8fafc; border:1px solid #e2e8f0; font-size:0.78rem;">
+          <label style="display:inline-flex; align-items:center; gap:5px; font-weight:600; cursor:pointer;">
+            <input type="checkbox" id="chkBuzzer" checked /> Buzzer Tone
+          </label>
+          <label style="display:inline-flex; align-items:center; gap:5px; font-weight:600; cursor:pointer;">
+            <input type="checkbox" id="chkEmail" checked /> Email / IFTTT Hook
+          </label>
+          <span style="margin-left:auto; color:#64748b;" id="cooldownStatus">Cooldown: Ready</span>
+        </div>
+
+        <ul class="log-list" id="alertLog">
+          <li class="log-item">
+            <span>System initialized. Rules active: Full &gt; 80%, Reset &lt; 70%, 30-min cooldown.</span>
+            <span class="log-time">Startup</span>
+          </li>
+        </ul>
+      </div>
+    </section>
+
+    <footer>
+      Smart Waste Management &amp; Bin Level Detection System — Step 5 Live Web Dashboard (MQTT.js + Chart.js)
+    </footer>
+  </main>
+
+  <script>
+    // =========================================================================
+    // 1. BIN STATE MODEL (Bin 1 = Live MQTT, Bin 2 & Bin 3 = Simulated Demo)
+    // =========================================================================
+    const bins = [
+      {
+        id: 1,
+        topicId: "node1",
+        name: "Bin 1 — Main Plaza",
+        node: "BinNode1",
+        live: true,
+        level: 26.7,
+        temp: 28.4,
+        hum: 61.0,
+        gas: 980,
+        distance: 22.0,
+        battery: 88,
+        solarCharging: true,
+        lat: 12.9716,
+        lon: 77.5946
+      },
+      {
+        id: 2,
+        topicId: "node2",
+        name: "Bin 2 — Metro Gate",
+        node: "BinNode2",
+        live: false,
+        level: 58.0,
+        temp: 29.1,
+        hum: 64.5,
+        gas: 1340,
+        distance: 12.6,
+        lat: 12.9756,
+        lon: 77.6012
+      },
+      {
+        id: 3,
+        topicId: "node3",
+        name: "Bin 3 — Central Park",
+        node: "BinNode3",
+        live: false,
+        level: 18.5,
+        temp: 27.2,
+        hum: 58.0,
+        gas: 820,
+        distance: 24.5,
+        lat: 12.9682,
+        lon: 77.5904
+      }
+    ];
+
+    let alertAcknowledged = false;
+    let bin1FullLatch = false;              // Hysteresis: ON > 80%, OFF < 70%
+    let lastAlertSentTs = 0;                // Cooldown tracker (30 min)
+    const ALERT_COOLDOWN_MS = 30 * 60 * 1000;
+    const GAUGE_ARC_LEN = 220; // Semi-circle arc length (r=70 -> pi*70 ≈ 219.9)
+
+    function getStatusInfo(level) {
+      if (level > 80) {
+        return { key: "full", label: "Full", color: "#ef4444" };
+      } else if (level >= 50) {
+        return { key: "half", label: "Half-Full", color: "#f59e0b" };
+      }
+      return { key: "empty", label: "Empty", color: "#10b981" };
+    }
+
+    // Plays a short buzzer alert tone via Web Audio API when testing or on Full alert
+    function playBuzzerTone() {
+      if (!document.getElementById("chkBuzzer")?.checked) return;
+      try {
+        const AudioCtx = window.AudioContext || window.webkitAudioContext;
+        const ctx = new AudioCtx();
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = "square";
+        osc.frequency.setValueAtTime(880, ctx.currentTime);
+        gain.gain.setValueAtTime(0.08, ctx.currentTime);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start();
+        osc.stop(ctx.currentTime + 0.25);
+      } catch (e) { /* AudioContext blocked before user interaction */ }
+    }
+
+    let deploymentPowerMode = false;
+
+    function togglePowerModeDisplay() {
+      deploymentPowerMode = !deploymentPowerMode;
+      const modeEl = document.getElementById("kpiPowerMode");
+      const btn = modeEl.nextElementSibling.querySelector("button");
+      if (deploymentPowerMode) {
+        modeEl.textContent = "Deployment (Deep Sleep 15m)";
+        modeEl.style.color = "#0284c7";
+        btn.textContent = "Switch to Demo Mode (Live)";
+        addLog("⚡ Power Mode preview: Deployment Mode (ESP32 Deep Sleep 15 min • ~1.17 mA avg).", "info");
+      } else {
+        modeEl.textContent = "Demo Mode (Live)";
+        modeEl.style.color = "#047857";
+        btn.textContent = "Switch to Deep Sleep (15m)";
+        addLog("⚡ Power Mode preview: Demo Mode (Live 5-sec MQTT updates).", "info");
+      }
+    }
+
+    // Manual "Test Alert" button to verify buzzer, banner & email/webhook log logic
+    function triggerTestAlert() {
+      alertAcknowledged = false;
+      playBuzzerTone();
+      const emailOn = document.getElementById("chkEmail")?.checked;
+      const msg = "⚠️ Bin 1 is almost full! Please schedule pickup.";
+      showFullAlert(`[TEST ALERT] ${msg}${emailOn ? " (Email/IFTTT Webhook triggered)" : ""}`);
+      addLog(`🔔 [TEST ALERT] Buzzer ON${emailOn ? " + Email/IFTTT Hook fired" : ""}: "${msg}"`, "alert");
+    }
+
+    // =========================================================================
+    // 2. RENDER BIN CARDS
+    // =========================================================================
+    function buildBinCards() {
+      const grid = document.getElementById("binsGrid");
+      grid.innerHTML = bins.map(b => `
+        <article class="bin-card" id="binCard-${b.id}">
+          <div class="bin-header">
+            <div>
+              <div class="bin-title">
+                ${b.name}
+                <span class="source-tag ${b.live ? "live" : "sim"}">${b.live ? "LIVE MQTT" : "SIMULATED"}</span>
+              </div>
+              <div class="bin-meta">Device ID: <code>${b.node}</code> • Depth: 30 cm</div>
+            </div>
+            <span class="status-badge empty" id="statusBadge-${b.id}">
+              <span class="led-mini empty" id="led-${b.id}"></span>
+              <span id="statusText-${b.id}">Empty</span>
+            </span>
+          </div>
+
+          <div class="gauge-wrap">
+            <svg class="gauge-svg" viewBox="0 0 180 105">
+              <path class="gauge-bg" d="M 20 90 A 70 70 0 0 1 160 90" />
+              <path class="gauge-fill" id="gaugeFill-${b.id}" d="M 20 90 A 70 70 0 0 1 160 90"
+                    stroke-dasharray="${GAUGE_ARC_LEN}" stroke-dashoffset="${GAUGE_ARC_LEN}" />
+              <text x="90" y="76" text-anchor="middle" class="gauge-value" id="gaugeVal-${b.id}">0.0%</text>
+              <text x="90" y="96" text-anchor="middle" class="gauge-label">FILL LEVEL (V1)</text>
+            </svg>
+            <div class="progress-track">
+              <div class="progress-bar" id="progBar-${b.id}"></div>
+            </div>
+          </div>
+
+          <div class="metrics-grid">
+            <div class="metric-tile">
+              <div class="metric-head"><span>Temperature</span><span class="vpin">V2</span></div>
+              <div class="metric-val" id="temp-${b.id}">-- °C</div>
+            </div>
+            <div class="metric-tile">
+              <div class="metric-head"><span>Humidity</span><span class="vpin">V3</span></div>
+              <div class="metric-val" id="hum-${b.id}">-- %</div>
+            </div>
+            <div class="metric-tile">
+              <div class="metric-head"><span>Gas / Odor (MQ-135)</span><span class="vpin">ADC</span></div>
+              <div class="metric-val" id="gas-${b.id}">--</div>
+            </div>
+            <div class="metric-tile">
+              <div class="metric-head"><span>Ultrasonic Distance</span><span class="vpin">HC-SR04</span></div>
+              <div class="metric-val" id="dist-${b.id}">-- cm</div>
+            </div>
+          </div>
+          ${b.live ? `
+          <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; padding:9px 12px; border-radius:10px; background:#ecfdf5; border:1px solid #a7f3d0; font-size:0.8rem;">
+            <span style="font-weight:700; color:#065f46;">🔋 Battery: <span id="batt-${b.id}">88%</span> <span style="font-weight:500; color:#047857;">(18650 • GPIO 35)</span></span>
+            <span style="font-weight:700; color:#b45309;" id="solar-${b.id}">☀️ Solar Charging</span>
+          </div>` : ""}
+        </article>
+      `).join("");
+
+      bins.forEach(updateBinCardUI);
+    }
+
+    function updateBinCardUI(bin) {
+      const level = Math.max(0, Math.min(100, Number(bin.level) || 0));
+      const st = getStatusInfo(level);
+
+      const card = document.getElementById(`binCard-${bin.id}`);
+      card.className = `bin-card state-${st.key}`;
+
+      const badge = document.getElementById(`statusBadge-${bin.id}`);
+      badge.className = `status-badge ${st.key}`;
+      document.getElementById(`led-${bin.id}`).className = `led-mini ${st.key}`;
+      document.getElementById(`statusText-${bin.id}`).textContent = st.label;
+
+      const offset = GAUGE_ARC_LEN * (1 - level / 100);
+      const gaugeFill = document.getElementById(`gaugeFill-${bin.id}`);
+      gaugeFill.style.strokeDashoffset = offset.toFixed(1);
+      gaugeFill.style.stroke = st.color;
+      document.getElementById(`gaugeVal-${bin.id}`).textContent = `${level.toFixed(1)}%`;
+
+      const bar = document.getElementById(`progBar-${bin.id}`);
+      bar.style.width = `${level.toFixed(1)}%`;
+      bar.style.background = st.color;
+
+      document.getElementById(`temp-${bin.id}`).textContent = `${Number(bin.temp).toFixed(1)} °C`;
+      document.getElementById(`hum-${bin.id}`).textContent  = `${Number(bin.hum).toFixed(1)} %`;
+      document.getElementById(`gas-${bin.id}`).textContent  = `${Math.round(bin.gas)} raw`;
+      document.getElementById(`dist-${bin.id}`).textContent = `${Number(bin.distance).toFixed(1)} cm`;
+
+      if (bin.live && document.getElementById(`batt-${bin.id}`)) {
+        const battVal = Math.max(0, Math.min(100, Math.round(bin.battery ?? 88)));
+        document.getElementById(`batt-${bin.id}`).textContent = `${battVal}%`;
+        document.getElementById(`solar-${bin.id}`).textContent = bin.solarCharging
+          ? "☀️ Solar Charging"
+          : "🌙 Battery Mode";
+      }
+
+      // Update fleet KPI count
+      const fullCount = bins.filter(b => b.level > 80).length;
+      document.getElementById("kpiFullCount").textContent = `${fullCount} / ${bins.length}`;
+      updateCityMapMarkers();
+    }
+
+    // =========================================================================
+    // 3. CHART.JS — LIVE BIN 1 TREND OVER TIME
+    // =========================================================================
+    const chartLabels = [];
+    const chartLevels = [];
+    const chartThreshold = [];
+    const MAX_POINTS = 20;
+
+    const ctx = document.getElementById("bin1Chart").getContext("2d");
+    const bin1Chart = new Chart(ctx, {
+      type: "line",
+      data: {
+        labels: chartLabels,
+        datasets: [
+          {
+            label: "Bin 1 Fill Level (%)",
+            data: chartLevels,
+            borderColor: "#0284c7",
+            backgroundColor: "rgba(2, 132, 199, 0.12)",
+            borderWidth: 3,
+            pointRadius: 4,
+            pointBackgroundColor: "#0284c7",
+            fill: true,
+            tension: 0.3
+          },
+          {
+            label: "Full Alert Threshold (80%)",
+            data: chartThreshold,
+            borderColor: "#ef4444",
+            borderWidth: 2,
+            borderDash: [6, 6],
+            pointRadius: 0,
+            fill: false
+          }
+        ]
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        scales: {
+          y: {
+            min: 0,
+            max: 100,
+            title: { display: true, text: "Fill Level (%)" }
+          },
+          x: {
+            title: { display: true, text: "Time" }
+          }
+        },
+        plugins: {
+          legend: { position: "top" }
+        }
+      }
+    });
+
+    function pushChartPoint(level) {
+      const now = new Date().toLocaleTimeString();
+      chartLabels.push(now);
+      chartLevels.push(Number(level.toFixed(1)));
+      chartThreshold.push(80);
+
+      if (chartLabels.length > MAX_POINTS) {
+        chartLabels.shift();
+        chartLevels.shift();
+        chartThreshold.shift();
+      }
+      bin1Chart.update();
+      document.getElementById("kpiLastUpdate").textContent = now;
+    }
+
+    // =========================================================================
+    // 4. ALERT PANEL & LOGGING
+    // =========================================================================
+    function addLog(message, type = "info") {
+      const list = document.getElementById("alertLog");
+      const li = document.createElement("li");
+      li.className = `log-item ${type}`;
+      li.innerHTML = `<span>${message}</span><span class="log-time">${new Date().toLocaleTimeString()}</span>`;
+      list.prepend(li);
+      while (list.children.length > 25) {
+        list.removeChild(list.lastChild);
+      }
+    }
+
+    function showFullAlert(reason) {
+      if (alertAcknowledged) return;
+      document.getElementById("alertBannerTitle").textContent = "Bin Full! - Staff Notified";
+      document.getElementById("alertBannerSub").textContent = reason;
+      document.getElementById("alertBanner").classList.add("visible");
+    }
+
+    function hideFullAlert() {
+      document.getElementById("alertBanner").classList.remove("visible");
+    }
+
+    function acknowledgeAlert() {
+      alertAcknowledged = true;
+      hideFullAlert();
+      addLog("Staff acknowledged Bin 1 Full alert. Dispatch marked in progress.", "ack");
+    }
+
+    // =========================================================================
+    // 4B. STEP 6 ANALYTICS — FILL RATE & TIME-TO-FULL PREDICTION
+    // =========================================================================
+    const bin1History = []; // { level: number, ts: number (ms) }
+
+    function updateTimeToFullAnalytics(currentLevel) {
+      const now = Date.now();
+      bin1History.push({ level: currentLevel, ts: now });
+      if (bin1History.length > 20) bin1History.shift();
+
+      const rem = Math.max(0, 100 - currentLevel);
+      document.getElementById("remainingCap").textContent = `${rem.toFixed(1)}%`;
+
+      const estEl = document.getElementById("estTimeToFull");
+      const subEl = document.getElementById("estFullSub");
+      const rateEl = document.getElementById("fillRateHr");
+      const recEl = document.getElementById("pickupRec");
+      const recSubEl = document.getElementById("pickupSub");
+
+      if (currentLevel >= 100) {
+        estEl.textContent = "0.0 hours (FULL)";
+        subEl.textContent = "Bin is at 100% capacity — dispatch immediately";
+        rateEl.textContent = "Capacity Reached";
+        recEl.textContent = "Dispatch Now!";
+        recEl.style.color = "#dc2626";
+        recSubEl.textContent = "Overflow risk — priority route";
+        return;
+      }
+
+      // Compute Fill Rate = (Current Level - Previous Level) / Time Difference (hours)
+      if (bin1History.length >= 2) {
+        const prev = bin1History[bin1History.length - 2];
+        const curr = bin1History[bin1History.length - 1];
+        const deltaHours = (curr.ts - prev.ts) / 3600000;
+        const deltaLevel = curr.level - prev.level;
+
+        if (deltaHours > 0 && deltaLevel > 0.05) {
+          // For rapid live demo clicks (< 60s), cap displayable rate reasonably if needed or show exact rate
+          const fillRatePerHr = deltaLevel / deltaHours;
+          const timeToFullHrs = rem / fillRatePerHr;
+
+          rateEl.textContent = `+${fillRatePerHr.toFixed(1)} %/hr`;
+          estEl.textContent = timeToFullHrs < 0.1
+            ? `~ ${(timeToFullHrs * 60).toFixed(0)} mins`
+            : `~ ${timeToFullHrs.toFixed(1)} hours`;
+          subEl.textContent = `Predicted from Δ${deltaLevel.toFixed(1)}% over ${(deltaHours * 60).toFixed(1)} min`;
+
+          if (currentLevel > 80 || timeToFullHrs <= 2.0) {
+            recEl.textContent = "Priority Pickup";
+            recEl.style.color = "#dc2626";
+            recSubEl.textContent = "Include in next immediate collection route";
+          } else if (timeToFullHrs <= 6.0) {
+            recEl.textContent = "Plan Next Shift";
+            recEl.style.color = "#d97706";
+            recSubEl.textContent = "Schedule pickup within current shift";
+          } else {
+            recEl.textContent = "Schedule Routine";
+            recEl.style.color = "#047857";
+            recSubEl.textContent = "No urgent dispatch required";
+          }
+          return;
+        } else if (deltaLevel < -0.5) {
+          rateEl.textContent = `${(deltaLevel / Math.max(deltaHours, 0.001)).toFixed(1)} %/hr`;
+          estEl.textContent = "Bin Emptied";
+          subEl.textContent = "Fill level decreased since last reading";
+          recEl.textContent = "Normal Monitoring";
+          recEl.style.color = "#047857";
+          recSubEl.textContent = "Bin recently serviced";
+          return;
+        }
+      }
+
+      // Baseline estimate before 2 increasing live readings arrive
+      const baselineRate = 12.0; // %/hr typical urban daytime fill rate
+      const baselineTtf = rem / baselineRate;
+      rateEl.textContent = `~ ${baselineRate.toFixed(1)} %/hr (baseline)`;
+      estEl.textContent = `~ ${baselineTtf.toFixed(1)} hours`;
+      subEl.textContent = "Waiting for next rising MQTT sample for live rate";
+    }
+
+    // Simulates a realistic 30-minute fill increase (+6% in 0.5 hr = 12%/hr) for instant demo
+    function simulateFillGrowth() {
+      const b1 = bins[0];
+      const prevLevel = b1.level;
+      const nextLevel = Math.min(96, prevLevel + 6.0);
+      const nextDist = Math.max(1.2, 30 * (1 - nextLevel / 100));
+
+      // Inject a timestamped previous point 30 minutes ago so Fill Rate = 12.0%/hr
+      bin1History.length = 0;
+      bin1History.push({ level: prevLevel, ts: Date.now() - 30 * 60 * 1000 });
+
+      handleBin1Data({
+        level: nextLevel,
+        distance: nextDist,
+        temp: 29.0,
+        hum: 62.5,
+        gas: Math.round(950 + nextLevel * 12)
+      }, "Fill-Rate Demo");
+    }
+
+    function handleBin1Data(data, sourceLabel = "MQTT") {
+      const b1 = bins[0];
+      if (typeof data.level === "number") b1.level = data.level;
+      if (typeof data.temp === "number") b1.temp = data.temp;
+      if (typeof data.hum === "number") b1.hum = data.hum;
+      if (typeof data.gas === "number") b1.gas = data.gas;
+      if (typeof data.distance === "number") b1.distance = data.distance;
+      if (typeof data.battery === "number") b1.battery = data.battery;
+
+      updateBinCardUI(b1);
+      pushChartPoint(b1.level);
+      updateTimeToFullAnalytics(b1.level);
+
+      // Hysteresis: Turn Full alert ON > 80%, Turn OFF only when < 70%
+      if (!bin1FullLatch && b1.level > 80) {
+        bin1FullLatch = true;
+      } else if (bin1FullLatch && b1.level < 70) {
+        bin1FullLatch = false;
+        alertAcknowledged = false;
+        lastAlertSentTs = 0;
+        hideFullAlert();
+        document.getElementById("cooldownStatus").textContent = "Cooldown: Ready";
+        addLog(`🟢 Hysteresis cleared: Bin 1 dropped below 70% (${b1.level.toFixed(1)}%). Alert reset.`, "ack");
+      }
+
+      if (bin1FullLatch) {
+        const now = Date.now();
+        const cooldownReady = (lastAlertSentTs === 0) || (now - lastAlertSentTs >= ALERT_COOLDOWN_MS);
+        showFullAlert(`Bin 1 is at ${b1.level.toFixed(1)}% capacity (Distance: ${b1.distance.toFixed(1)} cm) via ${sourceLabel}.`);
+
+        if (cooldownReady) {
+          lastAlertSentTs = now;
+          playBuzzerTone();
+          const emailOn = document.getElementById("chkEmail")?.checked;
+          addLog(`🔴 Bin Full! Bin 1 reached ${b1.level.toFixed(1)}% (${sourceLabel})${emailOn ? " — Email/Webhook & Staff Notified" : ""}.`, "alert");
+          document.getElementById("cooldownStatus").textContent = "Cooldown: 30m active";
+        }
+      }
+    }
+
+    // Quick test helper for live demo without hardware connected
+    function simulateBin1(level, distance) {
+      handleBin1Data({
+        level,
+        distance,
+        temp: 28.5 + (Math.random() * 1.5 - 0.75),
+        hum: 60.0 + (Math.random() * 4 - 2),
+        gas: level > 80 ? 2350 : 950 + Math.round(level * 8)
+      }, "Demo Test");
+    }
+
+    // =========================================================================
+    // 5. MQTT.JS CONNECTION TO HIVEMQ (WebSocket Port 8000 / TLS 8884)
+    // =========================================================================
+    function connectMQTT() {
+      const isHttps = window.location.protocol === "https:";
+      const brokerUrl = isHttps
+        ? "wss://broker.hivemq.com:8884/mqtt"
+        : "ws://broker.hivemq.com:8000/mqtt";
+
+      const clientId = "SmartBinWebUI_" + Math.random().toString(16).slice(2, 8);
+      const client = mqtt.connect(brokerUrl, {
+        clientId,
+        clean: true,
+        reconnectPeriod: 4000
+      });
+
+      const dot = document.getElementById("connDot");
+      const text = document.getElementById("connText");
+
+      client.on("connect", () => {
+        dot.className = "dot connected";
+        text.textContent = "Connected: broker.hivemq.com";
+        // Wildcard subscription supports multi-bin smart-city / campus network
+        client.subscribe(["smartbin/+/data", "smartbin/+/alert"], (err) => {
+          if (!err) {
+            addLog("Subscribed to smartbin/+/data & smartbin/+/alert (Multi-Bin Wildcard).", "ack");
+          }
+        });
+      });
+
+      client.on("message", (topic, payload) => {
+        const msgStr = payload.toString();
+        const parts = topic.split("/");
+        const nodeId = parts[1] || "node1";
+        const suffix = parts[2] || "";
+
+        if (suffix === "data") {
+          try {
+            const data = JSON.parse(msgStr);
+            if (nodeId === "node1") {
+              handleBin1Data(data, "HiveMQ MQTT");
+            } else {
+              const target = bins.find(b => b.topicId === nodeId);
+              if (target) {
+                if (typeof data.level === "number") target.level = data.level;
+                if (typeof data.temp === "number") target.temp = data.temp;
+                if (typeof data.hum === "number") target.hum = data.hum;
+                if (typeof data.gas === "number") target.gas = data.gas;
+                if (typeof data.distance === "number") target.distance = data.distance;
+                if (typeof data.lat === "number") target.lat = data.lat;
+                if (typeof data.lon === "number") target.lon = data.lon;
+                updateBinCardUI(target);
+              }
+            }
+          } catch (e) {
+            addLog(`Invalid JSON on ${topic}: ${msgStr}`, "alert");
+          }
+        } else if (suffix === "alert") {
+          showFullAlert(`MQTT Alert Topic (${topic}): "${msgStr}"`);
+          addLog(`🚨 MQTT Alert [${topic}]: ${msgStr}`, "alert");
+        }
+      });
+
+      client.on("error", () => {
+        dot.className = "dot error";
+        text.textContent = "MQTT Connection Error (Retrying...)";
+      });
+
+      client.on("offline", () => {
+        dot.className = "dot";
+        text.textContent = "MQTT Offline — Reconnecting...";
+      });
+    }
+
+    // =========================================================================
+    // 6. SIMULATED TELEMETRY FOR BIN 2 & BIN 3 (Demo Multi-Bin Fleet)
+    // =========================================================================
+    function tickSimulatedBins() {
+      [bins[1], bins[2]].forEach((b, idx) => {
+        const delta = (Math.random() * 2.4 - 0.6);
+        b.level = Math.max(5, Math.min(78, b.level + delta));
+        b.distance = Math.max(3, 30 * (1 - b.level / 100));
+        b.temp = 27.0 + idx * 1.2 + (Math.random() * 0.8 - 0.4);
+        b.hum = 58.0 + idx * 4.0 + (Math.random() * 1.6 - 0.8);
+        b.gas = 800 + Math.round(b.level * 11 + Math.random() * 40);
+        updateBinCardUI(b);
+      });
+    }
+
+    // =========================================================================
+    // 7. STEP 9: CITY / CAMPUS LEAFLET MAP & GOOGLE MAPS / GIS ROUTE EXPORT
+    // =========================================================================
+    let cityMap = null;
+    const mapMarkers = {};
+
+    function initCityMap() {
+      if (typeof L === "undefined") return;
+      cityMap = L.map("cityMap").setView([12.9718, 77.5955], 15);
+      L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
+        maxZoom: 19,
+        attribution: "&copy; OpenStreetMap contributors"
+      }).addTo(cityMap);
+      updateCityMapMarkers();
+    }
+
+    function updateCityMapMarkers() {
+      if (!cityMap || typeof L === "undefined") return;
+
+      bins.forEach(b => {
+        const st = getStatusInfo(b.level);
+        const popupHtml = `
+          <strong>${b.name}</strong><br/>
+          Topic: <code>smartbin/${b.topicId}/data</code><br/>
+          Fill Level: <strong style="color:${st.color}">${b.level.toFixed(1)}% (${st.label})</strong><br/>
+          Temp: ${b.temp.toFixed(1)} °C | Gas: ${Math.round(b.gas)}
+        `;
+
+        if (!mapMarkers[b.id]) {
+          mapMarkers[b.id] = L.circleMarker([b.lat, b.lon], {
+            radius: 12,
+            fillColor: st.color,
+            color: "#0f172a",
+            weight: 2,
+            opacity: 1,
+            fillOpacity: 0.9
+          }).addTo(cityMap).bindPopup(popupHtml);
+        } else {
+          mapMarkers[b.id].setStyle({ fillColor: st.color });
+          mapMarkers[b.id].setPopupContent(popupHtml);
+        }
+      });
+
+      const priority = getPriorityRouteBins();
+      const summaryEl = document.getElementById("routeSummary");
+      if (summaryEl) {
+        summaryEl.innerHTML = `<strong>Optimized Pickup Route (${priority.length} stops):</strong> ` +
+          priority.map(b => `${b.name} (${b.level.toFixed(0)}%)`).join(" → ");
+      }
+    }
+
+    function getPriorityRouteBins() {
+      // Prioritize Full bins (>80%); if none are full, pick Half-Full (>=50%) or all sorted by fill %
+      const full = bins.filter(b => b.level > 80);
+      if (full.length > 0) return full.sort((a, b) => b.level - a.level);
+      const half = bins.filter(b => b.level >= 50);
+      if (half.length > 0) return half.sort((a, b) => b.level - a.level);
+      return [...bins].sort((a, b) => b.level - a.level);
+    }
+
+    function openGoogleMapsRoute() {
+      const stops = getPriorityRouteBins();
+      // Depot start -> prioritized bin coordinates
+      const coords = ["12.9700,77.5920", ...stops.map(b => `${b.lat},${b.lon}`)];
+      const url = `https://www.google.com/maps/dir/${coords.join("/")}`;
+      window.open(url, "_blank");
+      addLog(`🗺️ Exported ${stops.length}-stop collection route to Google Maps.`, "ack");
+    }
+
+    function exportGeoJSON() {
+      const geojson = {
+        type: "FeatureCollection",
+        metadata: {
+          generatedAt: new Date().toISOString(),
+          system: "Smart Waste Management & Bin Level Detection System"
+        },
+        features: bins.map(b => {
+          const st = getStatusInfo(b.level);
+          return {
+            type: "Feature",
+            geometry: { type: "Point", coordinates: [b.lon, b.lat] },
+            properties: {
+              id: b.topicId,
+              name: b.name,
+              mqttTopic: `smartbin/${b.topicId}/data`,
+              fillLevelPercent: Number(b.level.toFixed(1)),
+              status: st.label,
+              markerColor: st.color,
+              priorityPickup: b.level > 80,
+              temperatureC: Number(b.temp.toFixed(1)),
+              humidityPercent: Number(b.hum.toFixed(1)),
+              gasADC: Math.round(b.gas)
+            }
+          };
+        })
+      };
+
+      const blob = new Blob([JSON.stringify(geojson, null, 2)], { type: "application/geo+json" });
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = "smartbins-route.geojson";
+      a.click();
+      URL.revokeObjectURL(a.href);
+      addLog("📥 Exported city bin status & coordinates to smartbins-route.geojson (GIS).", "ack");
+    }
+
+    // Initialize UI, seed initial chart point & analytics, init City Map, connect MQTT, and animate Bin 2 & 3
+    buildBinCards();
+    initCityMap();
+    pushChartPoint(bins[0].level);
+    updateTimeToFullAnalytics(bins[0].level);
+    connectMQTT();
+    setInterval(tickSimulatedBins, 5000);
+  </script>
+</body>
+</html>
